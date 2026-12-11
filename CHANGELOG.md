@@ -1,5 +1,18 @@
 # Changelog - BusquedaCarpetas
 
+## [7.28.0] - 2026-11-25 (V.12.22 en el título de la ventana)
+
+### 🐛 Fix: "Nombre duplicado" al cambiar solo mayúsculas/minúsculas
+- **FIXED (`src/utils/file_operations.py`):** Al renombrar en el Explorador de Archivos cambiando solo mayúsculas o minúsculas (p. ej. `20MemorialPago….pdf` → `20MEmorialPago….pdf`), la app mostraba *"Ya existe un elemento con el nombre"*. Windows no distingue mayúsculas en los nombres, así que `os.path.exists` encontraba el mismo archivo. Ahora se compara con `os.path.normcase`: si es el mismo elemento, el renombrado se permite. Los duplicados reales se siguen bloqueando.
+- **ADDED:** Si la carpeta (p. ej. sincronizada con OneDrive) ignora el cambio solo de mayúsculas, se renombra en dos pasos a través de un nombre temporal.
+
+## [7.27.0] - 2026-11-24 (V.12.21 en el título de la ventana)
+
+### 🐛 Fix: "WinError 122" al abrir archivos con rutas muy largas
+- **FIXED:** Al abrir un archivo cuya ruta completa supera 260 caracteres (límite MAX_PATH de Windows), `os.startfile` fallaba con *"El área de datos transferida a una llamada del sistema es demasiado pequeña"* (WinError 122). Ocurría en expedientes profundos como `Procesos\2023\Ejecutivo\...\01PrimeraInstancia\C01Principal\`.
+- **ADDED (`src/utils/long_path_open.py`):** Nueva función `open_path()` con alternativas en cascada: `os.startfile` → ruta corta 8.3 (`GetShortPathNameW`) → unión de directorio (junction) corta en `%LOCALAPPDATA%\BusquedaCarpetas\rutas\` (fuera de `%TEMP%`, para que los limpiadores no la recorran) que apunta a la carpeta del archivo, y apertura a través de ella (sin copiar el archivo; las ediciones se guardan en el original). El Shell de Windows no admite rutas largas aunque `LongPathsEnabled` esté activo. Para rutas de 260 caracteres o más se usa la ruta corta directamente, porque con Nitro abierto `os.startfile` no da error pero Nitro recibe la ruta larga y no la abre.
+- **CHANGED:** El explorador de archivos, la tabla de resultados, la búsqueda por contenido y la apertura de carpetas usan ahora `open_path()`.
+
 ## [7.26.1] - 2026-11-11 (V.12.20 en el título de la ventana)
 
 ### 🐛 Fix: crash al arrastrar desde el Explorador de Windows hacia la app

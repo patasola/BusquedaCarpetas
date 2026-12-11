@@ -273,7 +273,8 @@ class EventManager:
             if sistema == "Windows":
                 # Para Windows: usar os.startfile que es más confiable
                 try:
-                    os.startfile(ruta)
+                    from ..utils.long_path_open import open_path
+                    open_path(ruta)
                     return True
                 except OSError:
                     # Fallback con subprocess sin verificar returncode

@@ -444,7 +444,9 @@ class ContentSearchModal:
         sel = tree.selection()
         if not sel: return
         path = tree.item(sel[0]).get('tags', [None])[0]
-        if path and os.path.exists(path): os.startfile(path)
+        if path and os.path.exists(path):
+            from ..utils.long_path_open import open_path
+            open_path(path)
 
     def _open_folder_selected_result(self, tree):
         """Abre la carpeta contenedora del archivo seleccionado (F7)"""
@@ -454,7 +456,8 @@ class ContentSearchModal:
         if path and os.path.exists(path):
             folder = os.path.dirname(path)
             if os.path.exists(folder):
-                os.startfile(folder)
+                from ..utils.long_path_open import open_path
+                open_path(folder)
                 
     def _show_preview(self, tree):
         """Muestra una ventana flotante de vista previa (Quick Look)"""
@@ -928,7 +931,9 @@ class ContentSearchModal:
         """Abre la carpeta seleccionada en el explorador de Windows"""
         path = self._get_selected_full_path()
         if not path: return
-        if os.path.exists(path): os.startfile(path)
+        if os.path.exists(path):
+            from ..utils.long_path_open import open_path
+            open_path(path)
 
     def _import_locations_from_txt(self):
         """Importa múltiples rutas desde un archivo TXT (una ruta por línea)"""

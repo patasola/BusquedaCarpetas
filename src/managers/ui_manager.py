@@ -313,8 +313,8 @@ class UIManager:
             ruta = datos['ruta_abs']
             
             if ruta and os.path.exists(ruta):
-                import subprocess
-                os.startfile(ruta) if hasattr(os, 'startfile') else subprocess.Popen(['explorer', ruta])
+                from ..utils.long_path_open import open_path
+                open_path(ruta)
                 self.actualizar_estado(f"Abierta: {os.path.basename(ruta)}")
             else:
                 self.mostrar_advertencia("La carpeta no existe o la ruta no es válida.")

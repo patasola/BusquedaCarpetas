@@ -86,14 +86,25 @@ class FileOperations:
             old_dir = os.path.dirname(old_path)
             new_path = os.path.join(old_dir, new_name)
             
-            if os.path.exists(new_path):
+            # Windows no distingue mayúsculas/minúsculas: "Memorial.pdf" y "MEmorial.pdf"
+            # son el mismo archivo. Un cambio solo de mayúsculas no es un duplicado.
+            solo_mayusculas = os.path.normcase(old_path) == os.path.normcase(new_path)
+
+            if os.path.exists(new_path) and not solo_mayusculas:
                 messagebox.showwarning(
                     "Nombre duplicado",
                     f"Ya existe un elemento con el nombre:\n{new_name}"
                 )
                 return False
-            
+
             os.rename(old_path, new_path)
+
+            # Algunas carpetas sincronizadas (OneDrive) ignoran el cambio solo de
+            # mayúsculas: en ese caso se renombra en dos pasos con un nombre temporal.
+            if solo_mayusculas and new_name not in os.listdir(old_dir):
+                temp_path = os.path.join(old_dir, f"~bqc_renombrando_{os.getpid()}_{new_name}")
+                os.rename(old_path, temp_path)
+                os.rename(temp_path, new_path)
             return True
             
         except PermissionError:
@@ -112,14 +123,8 @@ class FileOperations:
     def open_item(self, path):
         """Abre un archivo o carpeta con la aplicación predeterminada"""
         try:
-            system = platform.system()
-            
-            if system == 'Windows':
-                os.startfile(path)
-            elif system == 'Darwin':  # macOS
-                subprocess.run(['open', path])
-            else:  # Linux y otros
-                subprocess.run(['xdg-open', path])
+            from .long_path_open import open_path
+            open_path(path)  # Soporta rutas > 260 caracteres en Windows
             
             if hasattr(self.explorer_manager.app, 'label_estado'):
                 nombre = os.path.basename(path)
