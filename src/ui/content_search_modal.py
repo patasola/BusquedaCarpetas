@@ -94,7 +94,8 @@ class ContentSearchModal:
     
     def _create_modal_window(self):
         self.modal = tk.Toplevel(self.parent)
-        self.modal.title("Búsqueda Avanzada por Contenido V.6.3 - PARADISO")
+        from ..core.constants import APP_VERSION_SHORT
+        self.modal.title(f"Búsqueda Avanzada por Contenido - {APP_VERSION_SHORT}")
         self.modal.geometry("900x780")
         self.modal.update_idletasks()
         x = (self.modal.winfo_screenwidth() - 900) // 2

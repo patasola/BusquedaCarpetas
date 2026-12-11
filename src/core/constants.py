@@ -1,8 +1,11 @@
 # src/core/constants.py - Constantes V7 (Purgatorio)
 
 # Información de la aplicación
-APP_VERSION = "V7.28 - Renombrar cambiando solo mayúsculas/minúsculas"
+APP_VERSION = "V7.29 - Partes al instante, Nitro solo con Incluir archivos, índice sin duplicados"
 APP_TITLE = "Búsqueda Rápida de Carpetas"
+# Número corto (p. ej. "V7.29") para títulos de ventana. Se deriva de APP_VERSION:
+# al subir versión solo se cambia APP_VERSION.
+APP_VERSION_SHORT = APP_VERSION.split(" - ")[0].strip()
 
 # Configuración de ventana
 WINDOW_SIZE = "1200x700"

@@ -131,70 +131,60 @@ class ContentIndexer:
     def search(self, query, search_field=None, extension=None):
         """Busca texto/nombres y devuelve resultados en el formato esperado por la UI"""
         if not query: return []
+        if search_field == "path":
+            return self._search_by_name(query, extension)
         try:
             with self.db_lock:
                 conn = sqlite3.connect(self.db_path)
-                # Crear función personalizada en SQLite para extraer solo el nombre del archivo
-                conn.create_function("basename", 1, os.path.basename)
                 cursor = conn.cursor()
-                if search_field == "path":
-                    # Búsqueda LITERAL enfocada ÚNICAMENTE en el nombre del archivo
-                    sql = """
-                        SELECT f.path, f.content, m.mtime 
-                        FROM content_fts f
-                        LEFT JOIN file_metadata m ON f.path = m.path
-                        WHERE basename(f.path) LIKE ? 
-                    """
-                    params = [f"%{query}%"]
-                    if extension and extension != "all":
-                        sql += " AND f.path LIKE ?"
-                        params.append(f"%{extension}")
-                    sql += " ORDER BY f.path ASC LIMIT 10000"
+                # Búsqueda AVANZADA por CONTENIDO
+                advanced_query = self._parse_advanced_query(query)
+                final_match = f"content:({advanced_query})"
+                
+                sql = """
+                    SELECT f.path, snippet(content_fts, 1, '<b>', '</b>', '...', 64), m.mtime 
+                    FROM content_fts f
+                    LEFT JOIN file_metadata m ON f.path = m.path
+                    WHERE f.content_fts MATCH ?
+                """
+                params = [final_match]
+                
+                if extension and extension != "all":
+                    sql += " AND f.path LIKE ?"
+                    params.append(f"%{extension}")
+                
+                sql += " ORDER BY rank LIMIT 10000"
+                
+                try:
                     cursor.execute(sql, params)
-                else:
-                    # Búsqueda AVANZADA por CONTENIDO
-                    advanced_query = self._parse_advanced_query(query)
-                    final_match = f"content:({advanced_query})"
-                    
-                    sql = """
+                except sqlite3.OperationalError:
+                    # Fallback a búsqueda simple
+                    simple_query = query.replace('"', '').replace('*', '')
+                    sql_fallback = """
                         SELECT f.path, snippet(content_fts, 1, '<b>', '</b>', '...', 64), m.mtime 
                         FROM content_fts f
                         LEFT JOIN file_metadata m ON f.path = m.path
                         WHERE f.content_fts MATCH ?
                     """
-                    params = [final_match]
-                    
+                    params_fallback = [f"content:{simple_query}*"]
                     if extension and extension != "all":
-                        sql += " AND f.path LIKE ?"
-                        params.append(f"%{extension}")
-                    
-                    sql += " ORDER BY rank LIMIT 10000"
-                    
-                    try:
-                        cursor.execute(sql, params)
-                    except sqlite3.OperationalError:
-                        # Fallback a búsqueda simple
-                        simple_query = query.replace('"', '').replace('*', '')
-                        sql_fallback = """
-                            SELECT f.path, snippet(content_fts, 1, '<b>', '</b>', '...', 64), m.mtime 
-                            FROM content_fts f
-                            LEFT JOIN file_metadata m ON f.path = m.path
-                            WHERE f.content_fts MATCH ?
-                        """
-                        params_fallback = [f"content:{simple_query}*"]
-                        if extension and extension != "all":
-                            sql_fallback += " AND f.path LIKE ?"
-                            params_fallback.append(f"%{extension}")
-                        sql_fallback += " ORDER BY rank LIMIT 10000"
-                        cursor.execute(sql_fallback, params_fallback)
+                        sql_fallback += " AND f.path LIKE ?"
+                        params_fallback.append(f"%{extension}")
+                    sql_fallback += " ORDER BY rank LIMIT 10000"
+                    cursor.execute(sql_fallback, params_fallback)
 
                 rows = cursor.fetchall()
                 conn.close()
                 
                 results = []
+                seen = set()
                 for path, snippet, mtime in rows:
                     is_folder = (snippet == "[FOLDER]")
                     norm_path = os.path.normpath(path)
+                    key = os.path.normcase(norm_path)
+                    if key in seen:
+                        continue  # Misma ruta repetida en el índice
+                    seen.add(key)
                     results.append({
                         'name': os.path.basename(norm_path),
                         'path': norm_path,
@@ -207,6 +197,104 @@ class ContentIndexer:
         except Exception as e:
             print(f"[SEARCH] Error: {e}")
             return []
+
+    def _search_by_name(self, query, extension=None):
+        """Busca archivos/carpetas cuyo NOMBRE contiene `query` (fase Nitro).
+
+        Usa solo la tabla simple de rutas (file_metadata), sin tocar el texto de los
+        documentos. Las carpetas se guardan con mtime = 0.
+        """
+        try:
+            with self.db_lock:
+                conn = sqlite3.connect(self.db_path)
+                sql = "SELECT path, mtime FROM file_metadata WHERE path LIKE ?"
+                params = [f"%{query}%"]
+                if extension and extension != "all":
+                    sql += " AND path LIKE ?"
+                    params.append(f"%{extension}")
+                rows = conn.execute(sql + " ORDER BY path", params).fetchall()
+                conn.close()
+        except Exception as e:
+            print(f"[SEARCH] Error búsqueda por nombre: {e}")
+            return []
+
+        q = query.lower()
+        results, seen = [], set()
+        for path, mtime in rows:
+            norm_path = os.path.normpath(path)
+            name = os.path.basename(norm_path)
+            if q not in name.lower():
+                continue  # Coincidía en una carpeta superior, no en el nombre
+            key = os.path.normcase(norm_path)
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append({
+                'name': name,
+                'path': norm_path,
+                'abs_path': norm_path,
+                'snippet': "",
+                'is_folder': not mtime,
+                'mtime': mtime,
+            })
+            if len(results) >= 10000:
+                break
+        return results
+
+    def repair_index(self, exclude_prefixes=(), progress=print):
+        """Limpia el índice: quita rutas excluidas, unifica '/' y '\\', elimina texto
+        duplicado y entradas de texto sin archivo. Devuelve un resumen."""
+        resumen = {}
+        with self.db_lock:
+            conn = sqlite3.connect(self.db_path)
+            cur = conn.cursor()
+
+            # 1. Quitar ubicaciones excluidas (ambos separadores)
+            quitados = 0
+            for pref in exclude_prefixes:
+                pref = os.path.normpath(pref)
+                for variante in {pref, pref.replace('\\', '/')}:
+                    like = variante.rstrip('\\/') + '%'
+                    quitados += cur.execute("DELETE FROM file_metadata WHERE path LIKE ?", (like,)).rowcount
+                    cur.execute("DELETE FROM content_fts WHERE path LIKE ?", (like,))
+            resumen['excluidos'] = quitados
+            progress(f"Excluidos: {quitados}")
+
+            # 2. Unificar separadores en file_metadata
+            normalizados = 0
+            for path, mtime, at in cur.execute(
+                    "SELECT path, mtime, indexed_at FROM file_metadata WHERE path LIKE '%/%'").fetchall():
+                norm = os.path.normpath(path)
+                cur.execute("DELETE FROM file_metadata WHERE path = ?", (path,))
+                cur.execute("INSERT OR IGNORE INTO file_metadata VALUES (?, ?, ?)", (norm, mtime, at))
+                normalizados += 1
+            # ... y en el texto indexado
+            for rowid, path in cur.execute(
+                    "SELECT rowid, path FROM content_fts WHERE path LIKE '%/%'").fetchall():
+                cur.execute("UPDATE content_fts SET path = ? WHERE rowid = ?", (os.path.normpath(path), rowid))
+            resumen['normalizados'] = normalizados
+            progress(f"Rutas con '/' unificadas: {normalizados}")
+
+            # 3. Texto duplicado: conservar solo la versión más reciente de cada ruta
+            dup = cur.execute("""DELETE FROM content_fts WHERE rowid NOT IN
+                                 (SELECT max(rowid) FROM content_fts GROUP BY path)""").rowcount
+            resumen['texto_duplicado'] = dup
+            progress(f"Texto duplicado eliminado: {dup}")
+
+            # 4. Texto de archivos que ya no están en la lista de rutas
+            huerfanos = cur.execute("""DELETE FROM content_fts WHERE path NOT IN
+                                       (SELECT path FROM file_metadata)""").rowcount
+            resumen['texto_huerfano'] = huerfanos
+            progress(f"Texto huérfano eliminado: {huerfanos}")
+
+            conn.commit()
+            progress("Compactando índice...")
+            cur.execute("INSERT INTO content_fts(content_fts) VALUES('optimize')")
+            conn.commit()
+            conn.execute("VACUUM")
+            resumen['archivos'] = cur.execute("SELECT count(*) FROM file_metadata").fetchone()[0]
+            conn.close()
+        return resumen
 
     def get_index_stats(self):
         try:
@@ -253,8 +341,17 @@ class ContentIndexer:
             print(f"[CONTENT] Error purgado huérfanos: {e}")
             return 0
 
+    def _write_fts(self, cursor, batch_fts, existing_metadata):
+        """Inserta texto en el índice reemplazando (no duplicando) el de archivos ya indexados."""
+        ya_estaban = [p for p, _ in batch_fts if p in existing_metadata]
+        for i in range(0, len(ya_estaban), 500):
+            chunk = ya_estaban[i:i + 500]
+            cursor.execute(f"DELETE FROM content_fts WHERE path IN ({','.join('?' * len(chunk))})", chunk)
+        cursor.executemany("INSERT INTO content_fts (path, content) VALUES (?, ?)", batch_fts)
+
     def index_folder(self, folder_path, progress_callback=None, skip_content=False):
         self.stop_requested = False
+        folder_path = os.path.normpath(folder_path)  # Evita rutas mixtas 'D:/...\\...'
         folder_name = os.path.basename(folder_path)
         
         # Purgar archivos borrados antes de indexar (Limpieza de resultados fantasma)
@@ -286,7 +383,7 @@ class ContentIndexer:
                 # RELECTAR CARPETAS
                 for d in dirs:
                     if d.startswith('.') or d.startswith('~$'): continue
-                    dir_path = os.path.join(root, d)
+                    dir_path = os.path.normpath(os.path.join(root, d))
                     if dir_path not in existing_metadata:
                         folders_to_index.append(dir_path)
                 
@@ -325,7 +422,7 @@ class ContentIndexer:
                     if len(batch_meta) >= 500:
                         with self.db_lock:
                             cursor.executemany("INSERT OR REPLACE INTO file_metadata VALUES (?, ?, ?)", batch_meta)
-                            cursor.executemany("INSERT INTO content_fts (path, content) VALUES (?, ?)", batch_fts)
+                            self._write_fts(cursor, batch_fts, existing_metadata)
                             conn.commit()
                         batch_meta, batch_fts = [], []
                         if progress_callback: progress_callback(f"Carpetas: {i}/{total_folders}", 0)
@@ -333,7 +430,7 @@ class ContentIndexer:
                 if batch_meta:
                     with self.db_lock:
                         cursor.executemany("INSERT OR REPLACE INTO file_metadata VALUES (?, ?, ?)", batch_meta)
-                        cursor.executemany("INSERT INTO content_fts (path, content) VALUES (?, ?)", batch_fts)
+                        self._write_fts(cursor, batch_fts, existing_metadata)
                         conn.commit()
                 conn.close()
 
@@ -353,14 +450,14 @@ class ContentIndexer:
                         if len(batch_meta) >= 500:
                             with self.db_lock:
                                 cursor.executemany("INSERT OR REPLACE INTO file_metadata VALUES (?, ?, ?)", batch_meta)
-                                cursor.executemany("INSERT INTO content_fts (path, content) VALUES (?, ?)", batch_fts)
+                                self._write_fts(cursor, batch_fts, existing_metadata)
                                 conn.commit()
                             batch_meta, batch_fts = [], []
                             if progress_callback: progress_callback(f"Archivos: {i}/{total_files}", (i/total_files)*100)
                     if batch_meta:
                         with self.db_lock:
                             cursor.executemany("INSERT OR REPLACE INTO file_metadata VALUES (?, ?, ?)", batch_meta)
-                            cursor.executemany("INSERT INTO content_fts (path, content) VALUES (?, ?)", batch_fts)
+                            self._write_fts(cursor, batch_fts, existing_metadata)
                             conn.commit()
                 else:
                     # Indexación con contenido (Hilos)
@@ -378,14 +475,14 @@ class ContentIndexer:
                             if len(batch_meta) >= 250:
                                 with self.db_lock:
                                     cursor.executemany("INSERT OR REPLACE INTO file_metadata VALUES (?, ?, ?)", batch_meta)
-                                    cursor.executemany("INSERT INTO content_fts (path, content) VALUES (?, ?)", batch_fts)
+                                    self._write_fts(cursor, batch_fts, existing_metadata)
                                     conn.commit()
                                 batch_meta, batch_fts = [], []
                                 if progress_callback: progress_callback(f"Contenido: {processed}/{total_files}", (processed/total_files)*100)
                     if batch_meta:
                         with self.db_lock:
                             cursor.executemany("INSERT OR REPLACE INTO file_metadata VALUES (?, ?, ?)", batch_meta)
-                            cursor.executemany("INSERT INTO content_fts (path, content) VALUES (?, ?)", batch_fts)
+                            self._write_fts(cursor, batch_fts, existing_metadata)
                             conn.commit()
                 conn.close()
 

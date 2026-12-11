@@ -98,15 +98,21 @@ class SearchCoordinator:
                     resultados_cache_totales, "C", time.time() - start_time
                 ))
             
+            # Partes (Demandante/Demandado): se consultan YA, apenas están las carpetas de la
+            # caché en pantalla. La consulta SQL toma milisegundos; no debe esperar a Nitro.
+            self._trigger_background_enrichment([], criterio, search_id)
+
             if self.search_cancelled or search_id != self.current_search_id: return
 
-            # --- FASE 2: BÚSQUEDA NITRO (Siempre activa para nombres/rutas) ---
-            if not hasattr(self.app, 'content_indexer'):
+            # --- FASE 2: BÚSQUEDA NITRO (archivos por nombre en el índice de contenido) ---
+            # Solo con "Incluir archivos" marcado. Sin la casilla, la búsqueda muestra
+            # únicamente carpetas (caché + disco), como en el diseño original.
+            if incluir_contenido and not hasattr(self.app, 'content_indexer'):
                 from ..core.content_indexer import ContentIndexer
                 self.app.content_indexer = ContentIndexer(self.app)
             try:
-                # Buscamos siempre en el índice por nombres de carpeta y archivo
-                res_nitro = self.app.content_indexer.search(criterio, search_field="path")
+                res_nitro = (self.app.content_indexer.search(criterio, search_field="path")
+                             if incluir_contenido else [])
                 if res_nitro:
                     res_ui_nitro = []
                     stale_paths = []
@@ -130,12 +136,10 @@ class SearchCoordinator:
             except Exception as e:
                 print(f"[SEARCH COORDINATOR] Error en Fase Nitro: {e}")
 
-            # Enriquecimiento de metadatos (Demandante/Demandado): se dispara aquí, apenas
-            # terminan las fases rápidas (Caché + Nitro), en vez de esperar a que terminen
-            # también la búsqueda de contenido y el barrido de disco (Fases 3-4), que pueden
-            # tardar varios segundos en ubicaciones OneDrive. Corre en su propio hilo, así que
-            # no bloquea las fases siguientes.
-            self._trigger_background_enrichment([], criterio, search_id)
+            # Segunda pasada de partes para las filas nuevas que trajo Nitro (si corrió).
+            # Solo consulta filas que aún no tienen nombres.
+            if incluir_contenido:
+                self._trigger_background_enrichment([], criterio, search_id)
 
             # --- FASE 3: BÚSQUEDA DE CONTENIDO (Solo si se marca la casilla) ---
             if incluir_contenido:
@@ -188,6 +192,10 @@ class SearchCoordinator:
                             ))
 
             # --- FINALIZACIÓN ---
+            # Última pasada de partes: cubre las filas que llegaron por contenido o disco.
+            if not (self.search_cancelled or search_id != self.current_search_id):
+                self._trigger_background_enrichment([], criterio, search_id)
+
             tiempo_total = time.time() - start_time
             self.app.master.after(0, self.app.ui_manager.habilitar_busqueda)
 
@@ -216,18 +224,22 @@ class SearchCoordinator:
             if not hasattr(self.app, 'database_manager') or not self.app.database_manager:
                 return
 
-            # Recolectar nombres de carpeta actuales del TreeView en el hilo principal.
-            # Los items ya están en el árbol (mostrar_resultados_incrementales corrió antes
-            # de disparar este worker), así que solo esperamos a que el callback en el hilo
-            # principal termine de leerlos, con 1s como tope de seguridad.
+            # Recolectar del TreeView (en el hilo principal) las filas que AÚN no tienen
+            # partes. Los resultados se insertan con after(0) antes de disparar este worker,
+            # y Tk procesa los after en orden, así que ya están en el árbol. 1s de tope.
             items_to_check = []
             items_ready = threading.Event()
             def _get_items():
-                if hasattr(self.app, 'tree'):
-                    for item_id in self.app.tree.get_children():
-                        text = str(self.app.tree.item(item_id, 'text'))
-                        items_to_check.append((item_id, text))
-                items_ready.set()
+                try:
+                    if hasattr(self.app, 'tree'):
+                        for item_id in self.app.tree.get_children():
+                            values = self.app.tree.item(item_id, 'values')
+                            if len(values) >= 4 and (values[2] or values[3]):
+                                continue  # Ya tiene demandante/demandado
+                            text = str(self.app.tree.item(item_id, 'text'))
+                            items_to_check.append((item_id, text))
+                finally:
+                    items_ready.set()
 
             self.app.master.after(0, _get_items)
             items_ready.wait(timeout=1.0)

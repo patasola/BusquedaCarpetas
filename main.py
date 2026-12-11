@@ -97,7 +97,8 @@ def main():
     root = tk.Tk()
     root.withdraw() # OCULTAR VENTANA INICIALMENTE
     
-    root.title("Búsqueda Rápida de Carpetas - V.12.22")
+    from src.core.constants import APP_TITLE, APP_VERSION_SHORT
+    root.title(f"{APP_TITLE} - {APP_VERSION_SHORT}")
     
     app = BusquedaCarpetaApp(root)
     

@@ -13,7 +13,10 @@ class DatabaseManager:
         self.dsn = "csjsql"  # DSN correcto
         self.user = ""
         self.password = ""
-        self._lock = threading.Lock()
+        # RLock (reentrante): las consultas toman el lock y, si no hay conexión, llaman a
+        # conectar(), que también lo toma. Con un Lock normal el hilo se bloqueaba a sí
+        # mismo para siempre y los nombres de las partes nunca aparecían.
+        self._lock = threading.RLock()
         self._conociendo = False # Flag para evitar múltiples hilos conectando a la vez
 
         # Cache en memoria para optimizar búsquedas repetidas

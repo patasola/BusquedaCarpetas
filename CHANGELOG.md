@@ -1,19 +1,38 @@
 # Changelog - BusquedaCarpetas
 
-## [7.28.0] - 2026-11-25 (V.12.22 en el título de la ventana)
+## [7.29.0] - 2026-12-11
+
+### 🔢 Una sola numeración: V7.x
+- **CHANGED:** Se elimina la numeración paralela `V.12.x`, que solo existía en `main.py` y que `window_manager` sobrescribía (nunca se veía en la ventana). El título ahora muestra `APP_VERSION_SHORT` (p. ej. `Búsqueda Rápida de Carpetas - V7.29`), derivado de `APP_VERSION`, igual que "Acerca de", la ventana de Búsqueda por Contenido, la barra de estado del índice y el script de compilación.
+
+### ⚡ Demandante/Demandado al instante
+- **CHANGED (`search_coordinator.py`):** Las partes se consultan apenas aparecen las carpetas de la caché, sin esperar la búsqueda en el índice de contenido (antes llegaban 0,6–3,5 s tarde aunque la consulta SQL tarda ~0,004 s). Hay pasadas adicionales tras Nitro y al final de la búsqueda, solo para filas que aún no tienen partes (antes las filas que llegaban por disco nunca recibían nombres).
+- **FIXED (`database_manager.py`):** Bloqueo permanente (deadlock) cuando no había conexión al consultar partes: `obtener_info_procesos_batch` tomaba el lock y `conectar()` intentaba tomarlo de nuevo. Ahora es un `RLock` reentrante.
+
+### 🗂️ "Incluir archivos" controla la búsqueda de archivos
+- **CHANGED:** La fase Nitro (archivos por nombre en el índice de contenido) solo corre con **Incluir archivos** marcado. Sin la casilla, la búsqueda muestra únicamente carpetas, como en el diseño original.
+- **PERF (`content_indexer.py`):** La búsqueda por nombre usa la tabla simple de rutas (`file_metadata`) en lugar de recorrer el índice de texto con una función de Python por fila y cargar el texto de cada documento: de ~3,5 s a ~0,03 s.
+
+### 🧹 Índice de contenido sin duplicados
+- **FIXED:** Al reindexar un archivo modificado, su texto se agregaba de nuevo sin borrar el anterior (18.154 entradas repetidas). Ahora se reemplaza.
+- **FIXED:** Las carpetas se guardaban con rutas mixtas (`D:/...\...`) y se indexaban dos veces. Las rutas se normalizan al indexar, al guardar ubicaciones y al buscar.
+- **FIXED (`content_locations_manager.py`):** La lista de carpetas a indexar se guardaba junto al código; en el `.exe` eso es la carpeta temporal de arranque, que Windows borra al cerrar, así que la lista se perdía. Ahora vive en `%LOCALAPPDATA%\BusquedaCarpetas\content_locations.json` (se migra la lista anterior si existe).
+- **ADDED:** `ContentIndexer.repair_index()` para limpiar el índice (excluir ubicaciones, unificar separadores, borrar texto duplicado o huérfano y compactar). Se usó para quitar la copia duplicada de `CompartidaConElJuez` sincronizada desde `OneDrive - Elkin` y dejar solo la de `OneDrive - Jlato17`: el índice pasó de 510 MB a 266 MB.
+
+## [7.28.0] - 2026-11-25
 
 ### 🐛 Fix: "Nombre duplicado" al cambiar solo mayúsculas/minúsculas
 - **FIXED (`src/utils/file_operations.py`):** Al renombrar en el Explorador de Archivos cambiando solo mayúsculas o minúsculas (p. ej. `20MemorialPago….pdf` → `20MEmorialPago….pdf`), la app mostraba *"Ya existe un elemento con el nombre"*. Windows no distingue mayúsculas en los nombres, así que `os.path.exists` encontraba el mismo archivo. Ahora se compara con `os.path.normcase`: si es el mismo elemento, el renombrado se permite. Los duplicados reales se siguen bloqueando.
 - **ADDED:** Si la carpeta (p. ej. sincronizada con OneDrive) ignora el cambio solo de mayúsculas, se renombra en dos pasos a través de un nombre temporal.
 
-## [7.27.0] - 2026-11-24 (V.12.21 en el título de la ventana)
+## [7.27.0] - 2026-11-24
 
 ### 🐛 Fix: "WinError 122" al abrir archivos con rutas muy largas
 - **FIXED:** Al abrir un archivo cuya ruta completa supera 260 caracteres (límite MAX_PATH de Windows), `os.startfile` fallaba con *"El área de datos transferida a una llamada del sistema es demasiado pequeña"* (WinError 122). Ocurría en expedientes profundos como `Procesos\2023\Ejecutivo\...\01PrimeraInstancia\C01Principal\`.
 - **ADDED (`src/utils/long_path_open.py`):** Nueva función `open_path()` con alternativas en cascada: `os.startfile` → ruta corta 8.3 (`GetShortPathNameW`) → unión de directorio (junction) corta en `%LOCALAPPDATA%\BusquedaCarpetas\rutas\` (fuera de `%TEMP%`, para que los limpiadores no la recorran) que apunta a la carpeta del archivo, y apertura a través de ella (sin copiar el archivo; las ediciones se guardan en el original). El Shell de Windows no admite rutas largas aunque `LongPathsEnabled` esté activo. Para rutas de 260 caracteres o más se usa la ruta corta directamente, porque con Nitro abierto `os.startfile` no da error pero Nitro recibe la ruta larga y no la abre.
 - **CHANGED:** El explorador de archivos, la tabla de resultados, la búsqueda por contenido y la apertura de carpetas usan ahora `open_path()`.
 
-## [7.26.1] - 2026-11-11 (V.12.20 en el título de la ventana)
+## [7.26.1] - 2026-11-11
 
 ### 🐛 Fix: crash al arrastrar desde el Explorador de Windows hacia la app
 - **FIXED (`src/core/ole_drag_drop.py`):** Al recibir un drop externo (desde el Explorador de Windows), `IDropTarget.DragEnter`, `DragOver` y `Drop` recibían el argumento `POINTL` empaquetado como un entero de 64 bits por la convención de llamada de Windows x64 (ABI `__stdcall`), pero los prototipos `WINFUNCTYPE` lo declaraban como struct `POINTL`. El desajuste de pila causaba que `pdwEffect` apuntara a memoria incorrecta y el proceso terminaba con una excepción de violación de acceso.
@@ -22,7 +41,7 @@
   - `extract_hdrop_files` ahora usa `ole32.ReleaseStgMedium` (el método oficial de OLE) para liberar el medio de almacenamiento, evitando doble liberación de memoria.
   - `DropTarget._DragEnter` guarda la lista de archivos en `self._cached_files` para que `_Drop` la reutilice sin necesidad de un segundo `GetData` al objeto COM externo.
 
-## [7.26.0] - 2026-11-11 (V.12.20 en el título de la ventana)
+## [7.26.0] - 2026-11-11
 
 ### 🖱️ Soporte nativo de Windows OLE Drag & Drop (DoDragDrop / IDropTarget)
 - **ADDED (`src/core/ole_drag_drop.py`):** Implementación completa en ctypes de las interfaces COM nativas de Windows (`IDataObject`, `IDropSource`, `IEnumFORMATETC`, `IDropTarget`) utilizando las APIs de `ole32.dll` y `shell32.dll`.
@@ -39,7 +58,7 @@
 - **ADDED (`EventManager`):** Soporte de arrastre OLE nativo desde la tabla principal de resultados de búsqueda (`app.tree`) hacia aplicaciones externas (Nitro, Word, Explorer).
 - **BUMP:** Título de ventana `V.12.19` → `V.12.20` y `APP_VERSION` `V7.25` → `V7.26`.
 
-## [7.25.0] - 2026-10-27 (V.12.19 en el título de la ventana)
+## [7.25.0] - 2026-10-27
 
 ### 🎨 Resaltado automático y estético para carpetas de `MigradoSIUGJ`
 - **ADDED:** Detección automática de cualquier resultado o subcarpeta perteneciente a la ruta de expedientes migrados (`MigradoSIUGJ`).
@@ -50,19 +69,19 @@
 - **ADDED:** Al desplegar nodos (`TreeExpansionHandler`), las subcarpetas hijas contenidas en `MigradoSIUGJ` heredan también el resaltado estético.
 - **BUMP:** Título de ventana `V.12.18` → `V.12.19` y `APP_VERSION` `V7.24` → `V7.25`.
 
-## [7.24.0] - 2026-08-03 (V.12.18 en el título de la ventana)
+## [7.24.0] - 2026-08-03
 
 ### 🐛 "La app no abre" — en realidad abría fuera de la pantalla visible
 
 - **FIXED:** `window_manager.py::configurar_ventana` aplicaba la geometría guardada (`config.json`, posición/tamaño de la última sesión) sin validar que cupiera en la pantalla actual. Confirmado en el log: geometría guardada `1840x815+24+1208` en una pantalla de 1080px de alto — la ventana se posicionaba 128px por debajo del borde inferior visible. El proceso corría normalmente (confirmado con `tasklist`), solo que invisible; parecía que la app "no cargaba". Se agregó `_clamp_geometry_to_screen()`, que acota tamaño y posición a los límites de la pantalla actual antes de aplicar la geometría guardada. Puede pasar tras cambiar de resolución, desconectar un segundo monitor, o mover el equipo a otra pantalla.
 
-## [7.23.0] - 2026-08-03 (V.12.17 en el título de la ventana)
+## [7.23.0] - 2026-08-03
 
 ### 🐛 Causa real del resaltado de destino que no se veía (corrección de la explicación anterior)
 
 - **FIXED:** El diagnóstico de la versión 7.22 sobre el orden de tags era incorrecto — el orden dentro de la tupla `tags=(...)` de un item NO determina cuál tag gana. La causa real, confirmada con capturas de píxel reales sobre una réplica exacta de la secuencia de arranque de la app: en `ttk.Treeview`, cuando dos tags definen el mismo atributo (aquí, `background`), gana el tag cuyo **`tag_configure()` se llamó primero en la vida del widget**, sin importar el orden en la tupla del item ni si se reconfigura después. El tag `drop_target_highlight` se registraba recién al primer arrastre — mucho después de que `evenrow`/`oddrow` ya se hubieran registrado al crear el árbol — así que nunca podía ganar. Se movió el registro de `drop_target_highlight` a `explorer_ui.py`, justo antes de `evenrow`/`oddrow`, en el mismo lugar donde se crea el árbol.
 
-## [7.22.0] - 2026-07-30 (V.12.16 en el título de la ventana)
+## [7.22.0] - 2026-07-30
 
 ### 🐛 Causa raíz: colisión de atajos Ctrl+Shift+E / Ctrl+E
 
@@ -73,7 +92,7 @@
   - Cada archivo movido programaba su propio refresco completo del árbol; con varios archivos seleccionados esto disparaba una ráfaga de recargas simultáneas del mismo nodo (confirmado en el log: 7 líneas de "Refrescando árbol completo" en los mismos milisegundos), lo que probablemente contribuía a la falla de crear carpeta al chocar con la protección de edición en curso. Ahora hay un solo refresco al final del drop, sin importar cuántos archivos se movieron.
 - **VERIFIED:** Todo lo anterior confirmado con pruebas automatizadas aisladas (creación de carpeta hasta persistir en disco, drag con selección Shift/Ctrl preservada, orden de tags de resaltado, conteo de refrescos).
 
-## [7.21.0] - 2026-07-30 (V.12.15 en el título de la ventana)
+## [7.21.0] - 2026-07-30
 
 ### 🖱️ Drag & Drop: resaltado de destino + selección múltiple real
 
@@ -81,34 +100,34 @@
 - **FIXED:** Arrastrar varios items seleccionados con Shift no funcionaba en la práctica — Tkinter colapsa la selección múltiple al item clickeado apenas se presiona el botón del mouse, antes de que el código de arrastre alcanzara a leerla. Se agregó `on_press` (nuevo binding `<ButtonPress-1>`) que intercepta el clic inicial: si es sobre un item ya parte de una selección múltiple y sin Ctrl/Shift, preserva la selección para el arrastre; si al final no hubo arrastre (fue un clic simple), la colapsa a un único item igual que el comportamiento nativo.
 - **VERIFIED:** Ambos cambios probados con una prueba automatizada aislada (selección preservada durante el drag, colapso correcto en clic simple, tag de resaltado aplicado/quitado en el destino).
 
-## [7.20.0] - 2026-07-30 (V.12.14 en el título de la ventana)
+## [7.20.0] - 2026-07-30
 
 ### 🐛 "No me deja crear carpetas" — segunda vuelta de la misma familia de bug
 
 - **FIXED:** `load_directory()` borraba el árbol completo del panel Explorador sin ningún resguardo, a diferencia de `_clear_children()` (que ya protegía el item en edición). Si el usuario tenía una carpeta a medio crear/renombrar y algo disparaba una recarga completa (ej. clic en otro resultado de la búsqueda principal mientras el cuadro de edición seguía abierto), el cuadro quedaba "flotando" sobre un item ya borrado, y terminar la edición fallaba. Se agregó `_cancel_any_inline_edit()`, que cancela limpiamente cualquier edición activa antes de recargar.
 - **FIXED:** `_finalize_load()` ahora verifica que el item destino todavía exista en el árbol antes de tocarlo — si otra carga (recarga completa u otro nodo) invalidó ese item mientras esta carga estaba en curso, se descarta en silencio en vez de fallar con "Item not found". Reproducido y confirmado corregido con una prueba automatizada aislada.
 
-## [7.19.0] - 2026-07-30 (V.12.13 en el título de la ventana)
+## [7.19.0] - 2026-07-30
 
 ### 🔧 Refactor incremental de file_explorer_manager.py — pieza 4/7: arrastrar y soltar
 
 - **REFACTOR:** Extraído todo el drag & drop a `src/managers/explorer_drag_drop.py` (`ExplorerDragDrop`), incluyendo su propio estado (`_drag_state`, `_drop_indicator`), totalmente autocontenido. `file_explorer_manager.py` pasó de 1067 a 903 líneas (por debajo de las 1000 por primera vez). Los bindings `<B1-Motion>`/`<ButtonRelease-1>` ahora apuntan directo al nuevo componente.
 - **CLEANUP:** Mismo detalle del `\\n` literal (en vez de salto de línea real) en los mensajes de error de mover por drag & drop, corregido igual que en el portapapeles.
 
-## [7.18.0] - 2026-07-30 (V.12.12 en el título de la ventana)
+## [7.18.0] - 2026-07-30
 
 ### 🔧 Refactor incremental de file_explorer_manager.py — pieza 3/7: sincronización de ruta
 
 - **REFACTOR:** Extraído `focus_path`/`_apply_pending_focus` a `src/managers/explorer_path_sync.py` (`ExplorerPathSync`). `file_explorer_manager.py` pasó de 1139 a 1067 líneas. `pending_focus_path` (el estado que indica "hay que enfocar esta ruta en cuanto termine de cargar") se queda en `FileExplorerManager` porque también lo leen `load_directory`/`_finalize_load`, que no se movieron.
 - **CLEANUP:** Quitado un `else: pass` vacío que no hacía nada (quedaba de una rama sin implementar).
 
-## [7.17.0] - 2026-07-30 (V.12.11 en el título de la ventana)
+## [7.17.0] - 2026-07-30
 
 ### 🎨 Alineación del menú contextual del explorador
 
 - **FIXED:** Los emoji del menú contextual se renderizaban de forma inconsistente en Windows/Tkinter — algunos (📁📋📄) se veían bien, otros con variador de emoji (✍️✂️🗑️🔄🏠) se veían mal o directamente en blanco, descuadrando el menú. Se quitaron todos los íconos y se dejó texto plano — se ve parejo sin depender de qué emoji decida renderizar bien la fuente de Windows en cada equipo.
 
-## [7.16.0] - 2026-07-30 (V.12.10 en el título de la ventana)
+## [7.16.0] - 2026-07-30
 
 ### 🖱️ Menú contextual del explorador: Copiar/Cortar/Pegar + doble clic en carpetas
 
@@ -116,14 +135,14 @@
 - **NEW:** "🪟 Abrir en Windows" para carpetas — abre la carpeta en el Explorador de Windows nativo.
 - **CHANGED:** Doble clic en una carpeta del panel Explorador ahora expande/colapsa el nodo dentro del propio panel, en vez de abrir Windows Explorer. Doble clic en un archivo sigue abriéndolo con la app predeterminada (sin cambios ahí).
 
-## [7.15.0] - 2026-07-30 (V.12.9 en el título de la ventana)
+## [7.15.0] - 2026-07-30
 
 ### 🔧 Refactor incremental de file_explorer_manager.py — pieza 2/7: clipboard
 
 - **REFACTOR:** Extraído copiar/cortar/pegar (Ctrl+X/C/V) a `src/managers/explorer_clipboard.py` (`ExplorerClipboard`). `file_explorer_manager.py` pasó de 1234 a 1135 líneas; `copy_item`/`cut_item`/`paste_item` quedan como fachadas de una línea.
 - **CLEANUP:** De paso, dos detalles menores en el código movido: los mensajes de error de pegar usaban `\\n` (backslash-n literal) en vez de salto de línea real, y el docstring de `cut_item` estaba después de un `print`, por lo que Python no lo reconocía como docstring.
 
-## [7.14.0] - 2026-07-30 (V.12.8 en el título de la ventana)
+## [7.14.0] - 2026-07-30
 
 ### 🐛 Bugs preexistentes del explorador, encontrados al probar el menú contextual extraído
 
@@ -132,14 +151,14 @@
 - **FIXED:** Crear una carpeta nueva podía fallar con `Error inesperado: Item IXXX not found` — el monitor de archivos (`watchdog`) detecta el `os.makedirs` de la nueva carpeta y dispara un refresco automático que puede borrar el item temporal justo cuando el código todavía lo está finalizando. `_clear_children` ahora protege el item que está en edición inline activa para que ningún refresco concurrente pueda borrarlo.
 - **INVESTIGANDO:** Reporte de "Actualizar Árbol" quedándose en "Buscando..." sin avanzar — puede ser el mismo síntoma del bug de "Expandir/Colapsar" (que nunca disparaba la carga real). Pendiente de reconfirmar con este build.
 
-## [7.13.0] - 2026-07-30 (V.12.7 en el título de la ventana)
+## [7.13.0] - 2026-07-30
 
 ### 🔧 Refactor incremental de file_explorer_manager.py — pieza 1/7: menú contextual
 
 - **REFACTOR:** Extraído el menú contextual (clic derecho) del explorador de `file_explorer_manager.py` a `src/managers/explorer_context_menu.py` (`ExplorerContextMenu`). `file_explorer_manager.py` pasó de 1315 a 1226 líneas; `show_context_menu` queda como fachada delgada que delega al nuevo componente. Sin cambios de comportamiento esperados — pendiente de verificación manual (clic derecho sobre fondo y sobre archivo/carpeta).
 - **CLEANUP:** De paso se eliminó una duplicación real encontrada al mover el código: los 3 ítems finales del menú ("Nueva carpeta", "Actualizar Árbol", "Ir a Home") estaban repetidos casi textualmente en las dos ramas de `show_context_menu`; ahora hay un solo método `_add_footer`.
 
-## [7.12.0] - 2026-07-30 (V.12.6 en el título de la ventana)
+## [7.12.0] - 2026-07-30
 
 ### 🧹 Eliminado el segundo camino de búsqueda muerto (results_display.py / SearchMethods)
 
@@ -148,33 +167,33 @@
 - **REMOVED:** `app.buscar_carpetas` y `app.mostrar_resultados` (wrappers "de compatibilidad" en `app.py`) — cero llamadores.
 - **CHANGED:** El botón Buscar/Enter (`app.buscar_carpeta`) ahora llama a `search_coordinator.ejecutar_busqueda` directamente, sin la capa intermedia. Confirmado que este era el mismo camino que ya usaba la búsqueda incremental al escribir — no había dos motores de búsqueda reales, solo uno con un envoltorio redundante.
 
-## [7.11.0] - 2026-07-30 (V.12.5 en el título de la ventana)
+## [7.11.0] - 2026-07-30
 
 ### ⚡ La consulta de Demandante/Demandado ya no espera al pipeline completo
 
 - **FIXED:** `search_coordinator.py::_perform_search_async` disparaba el enriquecimiento de partes (`_trigger_background_enrichment`) hasta el final de las 4 fases de búsqueda (Caché → Nitro/índice → Contenido de archivos → Barrido de disco en todas las ubicaciones OneDrive). Las dos últimas fases pueden tardar varios segundos, y el SQL de partes (confirmado en 17ms contra la BD real) esperaba a que terminaran aunque el resultado ya estuviera visible desde la fase de Caché. Ahora se dispara justo después de Caché+Nitro (las fases rápidas), corriendo en paralelo con Contenido/Disco en vez de esperarlas.
 
-## [7.10.0] - 2026-07-30 (V.12.4 en el título de la ventana)
+## [7.10.0] - 2026-07-30
 
 ### 🌐 Servidor web apagado por defecto
 
 - **CHANGED:** El servidor web (LAN) ya no arranca automáticamente al abrir la app (`app.py` tenía `master.after(1000, self.menu_manager._start_web_server)`, se quitó). Ahora solo se activa manualmente con el label/botón "🌐 Off" de la esquina inferior derecha, o desde el menú.
 - **FIXED:** El checkbutton del menú (`web_active_var`) partía en `True` aunque el label visual ya nacía en "Off" — quedaban desincronizados hasta el auto-arranque. Ahora ambos parten en `False`/"Off" de forma consistente.
 
-## [7.9.0] - 2026-07-30 (V.12.3 en el título de la ventana)
+## [7.9.0] - 2026-07-30
 
 ### 🐛 Búsqueda de contenido rota para radicados (AAAA-NNNNN)
 
 - **FIXED:** `content_indexer.py::_parse_advanced_query` — cualquier término con guión interno (ej. `2022-464`, el formato exacto de radicado) rompía la sintaxis FTS5 al pasar sin comillas dentro de `content:(...)`, arrojando `no such column: 464` en cada búsqueda. Confirmado reproduciendo el error de forma aislada contra una tabla FTS5 de prueba. Como "Incluir archivos" activa esta búsqueda en paralelo a la de carpetas, el error se disparaba en cada tecla al escribir un radicado. Se corrigió envolviendo en comillas los términos con guión o dos puntos, forzando coincidencia de frase literal.
 - **VERIFIED:** La consulta SQL Server de Demandante/Demandado (`T112DRSUJEPROC`, índice sobre `A112LLAVPROC`) se probó directamente contra la base real: 17ms para una consulta batch de 10 radicados sobre 1.6M de filas. El SQL nunca fue el cuello de botella — el retraso percibido venía de la acumulación de búsquedas de contenido rotas repitiéndose en cada tecla.
 
-## [7.8.0] - 2026-07-30 (V.12.2 en el título de la ventana)
+## [7.8.0] - 2026-07-30
 
 ### ⚡ Latencia del enriquecimiento de Demandante/Demandado
 
 - **FIXED:** `_enrich_worker` (`search_coordinator.py`) tenía dos `time.sleep()` fijos que sumaban 1.5s de espera artificial en CADA búsqueda antes de consultar la BD, sin relación con la velocidad real de la consulta SQL (comparado directamente contra el macro `CargarAnotaciones_v4.xlsm`, que ejecuta el mismo tipo de consulta sin ninguna espera). Se quitó el sleep inicial de 1s (los resultados ya están en el árbol cuando corre este worker) y el sleep de 0.5s se reemplazó por un `threading.Event` que libera al worker en cuanto el hilo principal termina de leer el TreeView, con 1s como tope de seguridad en vez de espera fija.
 
-## [7.7.0] - 2026-07-30 (V.12.1 en el título de la ventana)
+## [7.7.0] - 2026-07-30
 
 ### 🧹 Limpieza de Código y Corrección de Atajos
 

@@ -49,8 +49,8 @@ class WindowManager:
 
     def configurar_ventana(self, saved_geometry=None, manual_app_width=None):
         """Configura las propiedades básicas de la ventana"""
-        from ..core.constants import APP_TITLE
-        self.master.title(APP_TITLE)
+        from ..core.constants import APP_TITLE, APP_VERSION_SHORT
+        self.master.title(f"{APP_TITLE} - {APP_VERSION_SHORT}")
         self.master.configure(bg=Colors.BACKGROUND)
         self.master.resizable(True, True)
         

@@ -79,7 +79,7 @@ class LocationTooltip:
             self.tooltip_window.destroy()
             self.tooltip_window = None
 
-from ..core.constants import APP_VERSION
+from ..core.constants import APP_VERSION, APP_VERSION_SHORT
 
 class BusquedaCarpetaApp:
     def __init__(self, master):
@@ -664,7 +664,7 @@ class BusquedaCarpetaApp:
             self.content_locations_manager = ContentLocationsManager()
             from ..ui.content_search_modal import ContentSearchModal
             self.content_search_modal = ContentSearchModal(self.master, self)
-            self.content_search_modal.modal.title("Búsqueda Avanzada por Contenido V.7.6 - TOTAL CONTROL")
+            self.content_search_modal.modal.title(f"Búsqueda Avanzada por Contenido - {APP_VERSION_SHORT}")
             # ATAJOS DE EMERGENCIA
             self.master.bind_all("<Control-i>", lambda e: self.content_search_modal.show_modal())
             self.master.bind_all("<Control-I>", lambda e: self.content_search_modal.show_modal())
@@ -714,5 +714,5 @@ class BusquedaCarpetaApp:
             total = stats.get('total_files', 0)
             if hasattr(self.ui_manager, 'status_label_index'):
                 self.ui_manager.status_label_index.config(
-                    text=f" 🗃️ Total Archivos en Índice: {total:,} | V.6.3 - PARADISO"
+                    text=f" 🗃️ Total Archivos en Índice: {total:,} | {APP_VERSION_SHORT}"
                 )

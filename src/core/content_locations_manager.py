@@ -6,8 +6,40 @@ class ContentLocationsManager:
     """Gestiona la persistencia de carpetas configuradas para búsqueda de contenido"""
     
     def __init__(self, config_path="content_locations.json"):
-        self.config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), config_path)
+        # Se guarda en %LOCALAPPDATA%\BusquedaCarpetas (junto a config.json y al índice).
+        # Antes se guardaba junto al código: en el .exe eso es la carpeta temporal de
+        # arranque de PyInstaller, que Windows borra al cerrar, y la lista se perdía.
+        base = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser("~"), "BusquedaCarpetas")
+        os.makedirs(base, exist_ok=True)
+        self.config_path = os.path.join(base, config_path)
+        legacy = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), config_path)
+        if not os.path.exists(self.config_path) and os.path.exists(legacy):
+            try:
+                import shutil
+                shutil.copy2(legacy, self.config_path)
+            except OSError:
+                pass
         self.locations = self._load()
+        self._normalizar_rutas()
+
+    def _normalizar_rutas(self):
+        """Unifica '/' y '\\' en las rutas guardadas para no indexar dos veces lo mismo."""
+        cambio = False
+        vistas = set()
+        limpias = []
+        for loc in self.locations:
+            norm = os.path.normpath(loc.get('path', ''))
+            if norm != loc.get('path'):
+                loc['path'] = norm
+                cambio = True
+            if os.path.normcase(norm) in vistas:
+                cambio = True
+                continue
+            vistas.add(os.path.normcase(norm))
+            limpias.append(loc)
+        self.locations = limpias
+        if cambio:
+            self.save()
 
     def _load(self):
         if os.path.exists(self.config_path):
@@ -33,8 +65,9 @@ class ContentLocationsManager:
             print(f"[CONTENT] Error guardando config: {e}")
 
     def add_location(self, path, name):
-        # Evitar duplicados
-        if any(loc['path'] == path for loc in self.locations):
+        # Evitar duplicados (sin importar '/' o '\' ni mayúsculas)
+        path = os.path.normpath(path)
+        if any(os.path.normcase(loc['path']) == os.path.normcase(path) for loc in self.locations):
             return False
         
         self.locations.append({

@@ -3,10 +3,20 @@ import subprocess
 import sys
 import shutil
 import tempfile
+import re
+
+def _app_version():
+    """Lee el número corto de APP_VERSION (p. ej. V7.29) de src/core/constants.py."""
+    ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "core", "constants.py")
+    try:
+        m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', open(ruta, encoding="utf-8").read())
+        return m.group(1).split(" - ")[0].strip() if m else "V?"
+    except OSError:
+        return "V?"
 
 def build(with_console=False):
     type_str = "con CONSOLA" if with_console else "SIN CONSOLA"
-    print(f"Iniciando proceso de construcción V7.6 TOTAL CONTROL ({type_str})...")
+    print(f"Iniciando proceso de construcción {_app_version()} ({type_str})...")
     
     app_name = "BusquedaRápidaCarpetas"
     if with_console:
@@ -63,7 +73,7 @@ def build(with_console=False):
         print(f"Copiando ejecutable final a: {exe_dest}")
         shutil.copy2(exe_source, exe_dest)
         
-        print(f"\nSUCCESS: Versión V7.6 generada correctamente en 'dist'.")
+        print(f"\nSUCCESS: Versión {_app_version()} generada correctamente en 'dist'.")
         
     except PermissionError:
         print(f"\nERROR DE PERMISO: No se pudo sobrescribir el archivo en 'dist'.")
